@@ -147,6 +147,116 @@ def city_vs_land(grid: pd.DataFrame) -> None:
     plt.close(fig)
 
 
+FEATURE_LABELS = {
+    "elevation": "Elevation",
+    "elevation_range": "Relief inside the cell",
+    "slope": "Slope",
+    "flat_share": "Share of flat land",
+    "prominence": "Hill prominence",
+    "dist_sea_km": "Distance to the sea",
+    "dist_stream_km": "Distance to any stream",
+    "dist_river_km": "Distance to a permanent river",
+    "dist_big_river_km": "Distance to a big river",
+}
+
+
+def _clean_axes(ax) -> None:
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.spines["bottom"].set_color(BORDER)
+    ax.tick_params(colors=MUTED, labelsize=9)
+    ax.tick_params(axis="y", length=0, labelcolor=TEXT, labelsize=10)
+    ax.grid(axis="x", color="#e6e6e6", linewidth=0.8)
+    ax.set_axisbelow(True)
+
+
+def model_results(results: pd.DataFrame) -> None:
+    """Held-out AUC per model, spatial-block CV."""
+    block = results[results["cv"] == "block"].copy()
+    block["label"] = block["model"].str.replace("lightgbm", "LightGBM").str.replace(
+        "logistic", "Logistic regression") + ", " + block["features"]
+    block = block.iloc[::-1]
+    fig, ax = plt.subplots(figsize=(10, 4.2))
+    colors = [SETTLEMENT if f == "landscape" else "#9fb6d1" for f in block["features"]]
+    ax.barh(block["label"], block["auc"] - 0.5, left=0.5, height=0.55, color=colors,
+            xerr=block["auc_sd"], error_kw={"ecolor": MUTED, "elinewidth": 1, "capsize": 3})
+    for y, (auc, sd, cap) in enumerate(zip(block["auc"], block["auc_sd"], block["capture10"])):
+        ax.text(auc + sd + 0.012, y, f"AUC {auc:.2f}  |  {cap:.0%} of cities in top 10% of land",
+                va="center", fontsize=9, color=TEXT)
+    ax.axvline(0.5, color=MUTED, linewidth=1)
+    ax.set_xlim(0.5, 1.3)
+    ax.set_xticks([0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
+    _clean_axes(ax)
+    ax.set_title("Held-out score on unseen 100 km blocks (5 folds x 3 repeats, mean and SD)",
+                 loc="left", fontsize=11.5, color=TEXT)
+    fig.text(0.01, 0.01, "The axis starts at 0.5, a random guess. Pale bars use Roman-road distance, "
+             "which is partly circular evidence (roads were mapped by joining known cities).",
+             fontsize=8.5, color=MUTED)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(FIG_DIR / "04_model_results.png", dpi=140)
+    plt.close(fig)
+
+
+def importance(imp: pd.DataFrame) -> None:
+    imp = imp.iloc[::-1]
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+    labels = [FEATURE_LABELS.get(f, f) for f in imp.index]
+    ax.barh(labels, imp["mean"], height=0.55, color=SETTLEMENT,
+            xerr=imp["std"], error_kw={"ecolor": MUTED, "elinewidth": 1, "capsize": 3})
+    ax.axvline(0, color=MUTED, linewidth=1)
+    _clean_axes(ax)
+    ax.set_xlabel("Drop in held-out AUC when the feature is shuffled", fontsize=9.5, color=MUTED)
+    ax.set_title("What the landscape model relies on in regions it has not seen",
+                 loc="left", fontsize=11.5, color=TEXT)
+    fig.tight_layout()
+    fig.savefig(FIG_DIR / "05_feature_importance.png", dpi=140)
+    plt.close(fig)
+
+
+COARSE = 10  # cells per side of the published map (10 km)
+
+
+def suitability_map(suit: pd.DataFrame, candidates: pd.DataFrame,
+                    settlements: gpd.GeoDataFrame) -> None:
+    """Suitability averaged over 10 km squares. Deliberately coarse."""
+    land = suit[suit["suitability"].notna()].copy()
+    land["R"], land["C"] = land["row"] // COARSE, land["col"] // COARSE
+    coarse = land.groupby(["R", "C"])["suitability"].mean()
+    R0, C0 = land["R"].min(), land["C"].min()
+    img = np.full((land["R"].max() - R0 + 1, land["C"].max() - C0 + 1), np.nan)
+    img[coarse.index.get_level_values(0) - R0, coarse.index.get_level_values(1) - C0] = coarse.values
+    size = COARSE * 1000
+    x0 = land["x"].min() - 500 - (land["col"].min() % COARSE) * 1000
+    y1 = land["y"].max() + 500 + (land["row"].min() % COARSE) * 1000
+    extent = (x0, x0 + img.shape[1] * size, y1 - img.shape[0] * size, y1)
+
+    fig, ax = plt.subplots(figsize=(11, 8.5))
+    shown = ax.imshow(img, extent=extent, cmap=SEQUENTIAL, vmin=0, vmax=100,
+                      interpolation="nearest")
+    cities = settlements[settlements["is_major"]]
+    ax.scatter(cities.x, cities.y, s=7, color="white", edgecolors=TEXT, linewidths=0.4,
+               label="Known major city")
+    cand = candidates.assign(R=candidates["row"] // COARSE, C=candidates["col"] // COARSE)
+    squares = cand.groupby(["R", "C"]).size()
+    sx = x0 + (squares.index.get_level_values(1) - C0 + 0.5) * size
+    sy = y1 - (squares.index.get_level_values(0) - R0 + 0.5) * size
+    ax.scatter(sx, sy, s=60, marker="s", facecolors="none", edgecolors=CITY, linewidths=1.4,
+               label="10 km square with top-1% land and no known place within 5 km")
+    _style(ax, "")
+    ax.set_title("Where the landscape model would look for cities (mean suitability per 10 km square)",
+                 loc="left", fontsize=12.5, color=TEXT)
+    bar = fig.colorbar(shown, ax=ax, fraction=0.03, pad=0.01)
+    bar.set_label("Suitability percentile (100 = best land)", color=MUTED, fontsize=9)
+    bar.outline.set_visible(False)
+    bar.ax.tick_params(labelsize=8, colors=MUTED)
+    ax.legend(loc="lower left", frameon=False, fontsize=9)
+    ax.text(0, -0.02, "LightGBM on terrain and water only (no roads). Published at 10 km on purpose: "
+            "see Responsible use.", transform=ax.transAxes, fontsize=8.5, color=MUTED)
+    fig.tight_layout()
+    fig.savefig(FIG_DIR / "06_suitability_map.png", dpi=150)
+    plt.close(fig)
+
+
 def main() -> None:
     FIG_DIR.mkdir(parents=True, exist_ok=True)
     settlements = gpd.read_parquet(PROCESSED_DIR / "settlements.parquet")
@@ -155,6 +265,12 @@ def main() -> None:
     settlements_map(settlements, area)
     layer_maps(grid)
     city_vs_land(grid)
+    results_file = PROCESSED_DIR / "model_results.csv"
+    if results_file.exists():
+        model_results(pd.read_csv(results_file))
+        importance(pd.read_csv(PROCESSED_DIR / "importance.csv", index_col=0))
+        suitability_map(pd.read_parquet(PROCESSED_DIR / "suitability.parquet"),
+                        pd.read_parquet(PROCESSED_DIR / "candidates.parquet"), settlements)
 
 
 if __name__ == "__main__":
