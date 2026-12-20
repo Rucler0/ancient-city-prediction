@@ -24,8 +24,8 @@ second, larger target for comparison.
 2. **Landscape layers** on a 1 km grid (done, `src/landscape.py`).
    Soils and springs may be added later.
 3. **Exploration**: where did ancient towns actually sit, and how did that change over time?
-4. **Model**: presence-background modelling with spatial block cross-validation (first version done, `src/model.py`).
-   Next: correct for survey bias with a target-group background.
+4. **Model**: presence-background modelling with spatial block cross-validation (done, `src/model.py`),
+   corrected for survey bias (done, `src/bias.py`).
 5. **Lost places**: rank candidate locations for settlements that ancient texts and road itineraries mention but whose site is unknown.
 6. **Map**: an interactive map of the results.
 
@@ -155,9 +155,46 @@ around the Bosporus (87) and the Sea of Marmara (83). They are
 but which no one has surveyed, and some will be where the coast has
 moved since antiquity.
 
+### Correcting for survey bias
+
+Known cities sit where archaeologists have worked. A model trained against
+*random* land can score well partly by learning "where people have looked"
+(lowland coasts near modern towns). The standard remedy is a
+**target-group background** (Phillips et al. 2009): compare cities with
+other places that the same research found, here every other located
+Pleiades place (villages, sanctuaries, forts, farms). Both sides then carry
+the same survey bias.
+
+Three training backgrounds, each scored on the same held-out blocks against
+two kinds of comparison cells:
+
+![Survey bias check](reports/figures/07_survey_bias.png)
+
+| Trained against | vs. random land | vs. known non-city places |
+|---|---|---|
+| Random land (first model) | **0.74** | 0.63 |
+| Density of known places (10 km smoothing) | 0.71 | **0.64** |
+| Known non-city places (3,581 cells) | 0.62 | 0.63 |
+
+*AUC on held-out 100 km blocks, 5 folds x 3 seeds. Fold-to-fold SD is about 0.04, so differences of 0.01 are noise.*
+
+What this shows:
+
+- **Most of the easy signal is shared with every known site.** Against other known places the AUC falls from 0.74 to about 0.63, whichever background is used. Part of that drop is survey bias, and part is that villages and sanctuaries also sit on good land. The data cannot separate the two.
+- **What remains is real but modest.** About 0.63 is what makes a *city* site different from other places people used and archaeologists found: lower, flatter and closer to the sea.
+- **The density background is the best compromise.** It matches the best score against known places and loses little against random land, so it is used for the final map.
+- **The maps agree on most of the land.** The rank correlation between the random and density maps is 0.84, and between the density and target-group maps it is 0.85.
+
+![Bias-corrected suitability map](reports/figures/08_suitability_bias_corrected.png)
+
+**174 candidate cells** (in 115 squares of 10 km) are in the top 1% of land
+under *all three* backgrounds and lie at least 5 km from any known place.
+They are the most robust hypotheses: eastern Greece (44 cells),
+south-west Anatolia (43), western Greece (33), the Black Sea coast around
+the Bosporus (32) and the Sea of Marmara (22).
+
 ### Limitations
 
-- The background is a uniform random sample, so the model still partly learns where archaeologists have worked. A target-group background is the next step.
 - 302 cities is a small sample. The held-out AUC varies from 0.67 to 0.87 between folds, depending on which regions are held out.
 - Present-day coastline and rivers; no soils, springs or climate yet.
 
@@ -187,6 +224,7 @@ python src/sites.py
 python src/landscape.py       # about 30 s
 python src/model.py           # about 1 min
 python src/road_bias.py
+python src/bias.py            # about 2 min
 python src/figures.py
 pytest
 ```

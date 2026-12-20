@@ -217,8 +217,14 @@ COARSE = 10  # cells per side of the published map (10 km)
 
 
 def suitability_map(suit: pd.DataFrame, candidates: pd.DataFrame,
-                    settlements: gpd.GeoDataFrame) -> None:
+                    settlements: gpd.GeoDataFrame, column: str = "suitability",
+                    candidate_label: str = "10 km square with top-1% land and no known place within 5 km",
+                    note: str = "LightGBM on terrain and water only (no roads).",
+                    filename: str = "06_suitability_map.png",
+                    title: str = "Where the landscape model would look for cities "
+                                 "(mean suitability per 10 km square)") -> None:
     """Suitability averaged over 10 km squares. Deliberately coarse."""
+    suit = suit.rename(columns={column: "suitability"})
     land = suit[suit["suitability"].notna()].copy()
     land["R"], land["C"] = land["row"] // COARSE, land["col"] // COARSE
     coarse = land.groupby(["R", "C"])["suitability"].mean()
@@ -241,19 +247,57 @@ def suitability_map(suit: pd.DataFrame, candidates: pd.DataFrame,
     sx = x0 + (squares.index.get_level_values(1) - C0 + 0.5) * size
     sy = y1 - (squares.index.get_level_values(0) - R0 + 0.5) * size
     ax.scatter(sx, sy, s=60, marker="s", facecolors="none", edgecolors=CITY, linewidths=1.4,
-               label="10 km square with top-1% land and no known place within 5 km")
+               label=candidate_label)
     _style(ax, "")
-    ax.set_title("Where the landscape model would look for cities (mean suitability per 10 km square)",
-                 loc="left", fontsize=12.5, color=TEXT)
+    ax.set_title(title, loc="left", fontsize=12.5, color=TEXT)
     bar = fig.colorbar(shown, ax=ax, fraction=0.03, pad=0.01)
     bar.set_label("Suitability percentile (100 = best land)", color=MUTED, fontsize=9)
     bar.outline.set_visible(False)
     bar.ax.tick_params(labelsize=8, colors=MUTED)
     ax.legend(loc="lower left", frameon=False, fontsize=9)
-    ax.text(0, -0.02, "LightGBM on terrain and water only (no roads). Published at 10 km on purpose: "
-            "see Responsible use.", transform=ax.transAxes, fontsize=8.5, color=MUTED)
+    ax.text(0, -0.02, note + " Published at 10 km on purpose: see Responsible use.",
+            transform=ax.transAxes, fontsize=8.5, color=MUTED)
     fig.tight_layout()
-    fig.savefig(FIG_DIR / "06_suitability_map.png", dpi=150)
+    fig.savefig(FIG_DIR / filename, dpi=150)
+    plt.close(fig)
+
+
+BACKGROUND_LABELS = {
+    "random": "Random land",
+    "density": "Density of known places",
+    "target_group": "Known non-city places",
+}
+TEST_COLORS = {"random land": SETTLEMENT, "known non-city places": "#00b894"}
+
+
+def bias_results(folds: pd.DataFrame) -> None:
+    """AUC of each training background against both kinds of test cells."""
+    summary = folds.groupby(["train_background", "test_against"])["auc"].agg(["mean", "std"])
+    order = ["random", "density", "target_group"]
+    fig, ax = plt.subplots(figsize=(10, 4.6))
+    height = 0.36
+    for i, (test_name, color) in enumerate(TEST_COLORS.items()):
+        ys = np.arange(len(order)) + (0.2 if i == 0 else -0.2)
+        means = [summary.loc[(b, test_name), "mean"] for b in order]
+        sds = [summary.loc[(b, test_name), "std"] for b in order]
+        ax.barh(ys, np.array(means) - 0.5, left=0.5, height=height, color=color,
+                xerr=sds, error_kw={"ecolor": MUTED, "elinewidth": 1, "capsize": 3},
+                label=f"Held-out cities vs. {test_name}")
+        for y, m, sd in zip(ys, means, sds):
+            ax.text(m + sd + 0.006, y, f"{m:.2f}", va="center", fontsize=9, color=TEXT)
+    ax.set_yticks(np.arange(len(order)))
+    ax.set_yticklabels([BACKGROUND_LABELS[b] for b in order])
+    ax.invert_yaxis()
+    ax.set_xlim(0.5, 0.82)
+    ax.axvline(0.5, color=MUTED, linewidth=1)
+    _clean_axes(ax)
+    ax.set_ylabel("Trained against", fontsize=9.5, color=MUTED)
+    ax.set_xlabel("AUC on held-out 100 km blocks (0.5 = random guess)", fontsize=9.5, color=MUTED)
+    ax.legend(frameon=False, fontsize=9, loc="lower right")
+    ax.set_title("Telling a city from random land is easy; telling it from other known sites is hard",
+                 loc="left", fontsize=11.5, color=TEXT)
+    fig.tight_layout()
+    fig.savefig(FIG_DIR / "07_survey_bias.png", dpi=140)
     plt.close(fig)
 
 
@@ -271,6 +315,20 @@ def main() -> None:
         importance(pd.read_csv(PROCESSED_DIR / "importance.csv", index_col=0))
         suitability_map(pd.read_parquet(PROCESSED_DIR / "suitability.parquet"),
                         pd.read_parquet(PROCESSED_DIR / "candidates.parquet"), settlements)
+    bias_file = PROCESSED_DIR / "bias_folds.csv"
+    if bias_file.exists():
+        bias_results(pd.read_csv(bias_file))
+        suitability_map(
+            pd.read_parquet(PROCESSED_DIR / "suitability_by_background.parquet"),
+            pd.read_parquet(PROCESSED_DIR / "robust_candidates.parquet"),
+            settlements,
+            column="suit_density",
+            candidate_label="10 km square with a candidate cell that all three backgrounds agree on",
+            note="LightGBM on terrain and water, trained against the density of known places.",
+            filename="08_suitability_bias_corrected.png",
+            title="After survey-bias correction: where cities would most likely be "
+                  "(per 10 km square)",
+        )
 
 
 if __name__ == "__main__":
