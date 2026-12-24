@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where are the lost cities? An interactive map of the ancient Aegean</title>
+<meta name="description" content="Where Greek and Roman towns stood, which land suited them, and where six lost Roman road stations most likely were.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<style>
+  :root {
+    --ink: #22262b; --muted: #5c646d; --line: #dcdfe3; --panel: #ffffff;
+    --blue: #1b64be; --orange: #c9501a; --soft: #f3f5f7;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; color: var(--ink); background: var(--panel);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #panel { width: 370px; flex: none; overflow-y: auto; padding: 22px 22px 18px;
+           border-right: 1px solid var(--line); }
+  #map { flex: 1; min-width: 0; background: #e9eef2; }
+  h1 { font-size: 21px; line-height: 1.25; margin: 0 0 8px; text-wrap: balance; }
+  p { margin: 0 0 12px; }
+  .small { font-size: 13px; color: var(--muted); }
+  a { color: var(--blue); }
+  .views { display: flex; gap: 4px; padding: 4px; margin: 16px 0; border-radius: 9px; background: var(--soft); }
+  .views button { flex: 1; min-height: 40px; border: 0; border-radius: 6px; background: none; color: var(--muted);
+                  font: inherit; font-weight: 600; cursor: pointer; }
+  .views button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px #0003; }
+  button:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  label { display: flex; align-items: center; gap: 9px; padding: 5px 0; cursor: pointer; }
+  label input { width: 17px; height: 17px; margin: 0; accent-color: var(--blue); }
+  .key { flex: none; width: 15px; height: 15px; }
+  .key.dot { width: 11px; height: 11px; margin: 0 2px; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px #0004; }
+  .key.square { border: 2.5px solid var(--orange); }
+  .ramp { height: 12px; border-radius: 3px; margin: 14px 0 4px; }
+  .ends { display: flex; justify-content: space-between; }
+  .station { display: block; width: 100%; text-align: left; margin: 0 0 8px; padding: 10px 12px; font: inherit; color: inherit;
+             border: 1px solid var(--line); border-radius: 8px; background: #fff; cursor: pointer; }
+  .station:hover { border-color: #9aa3ad; }
+  .station[aria-pressed="true"] { border-color: var(--orange); box-shadow: inset 0 0 0 1px var(--orange); }
+  .station b { display: flex; justify-content: space-between; }
+  .station span { display: block; font-size: 13px; color: var(--muted); }
+  details { border-top: 1px solid var(--line); padding: 10px 0; }
+  details + .small { border-top: 1px solid var(--line); padding-top: 12px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { margin: 8px 0 0; font-size: 14px; }
+  [hidden] { display: none !important; }
+  .leaflet-container { font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .leaflet-tile-pane { filter: grayscale(.85) opacity(.75); }
+  .name-label { background: #fff; border: 0; box-shadow: 0 1px 4px #0004; color: var(--ink); font-weight: 600; padding: 2px 7px; }
+  .name-label::before, .prob-label::before { display: none; }
+  .prob-label { background: none; border: 0; box-shadow: none; color: var(--ink); font-weight: 700; font-size: 13px;
+                text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+  @media (max-width: 760px) {
+    body { flex-direction: column; }
+    #map { order: 1; flex: none; height: 52vh; }
+    #panel { order: 2; flex: 1; width: auto; min-height: 0; border: 0; border-top: 1px solid var(--line); padding: 16px 18px; }
+  }
+</style>
+</head>
+<body>
+<main id="panel">
+  <h1>Where are the lost cities of the ancient Aegean?</h1>
+  <p>A model learned which land Greek and Roman towns chose, from the places we already know. This map shows where it would look next.</p>
+
+  <div class="views" role="group" aria-label="Choose a view">
+    <button type="button" id="view-land" aria-pressed="true">Best land</button>
+    <button type="button" id="view-lost" aria-pressed="false">Lost stations</button>
+  </div>
+
+  <section id="land">
+    <p>Darker squares have land more like the land of known cities: mostly low, flat and near the sea.</p>
+    <label><input type="checkbox" id="t-cities" checked><i class="key dot" style="background:#22262b"></i><span id="n-cities">Known major cities</span></label>
+    <label><input type="checkbox" id="t-small"><i class="key dot" style="background:#8a939c"></i><span id="n-small">Other known settlements</span></label>
+    <label><input type="checkbox" id="t-cand" checked><i class="key square"></i><span id="n-cand">Top land, nothing known nearby</span></label>
+    <div class="ramp" id="ramp-land"></div>
+    <div class="ends small"><span>Least suitable</span><span>Most suitable</span></div>
+    <p class="small" style="margin-top:12px">An orange square holds at least one spot in the best 1% of land, under three versions of the model, with no known ancient place within 5 km. It is an idea to check, not a discovery.</p>
+  </section>
+
+  <section id="lost" hidden>
+    <p>Ancient Roman road books name these stops and give the miles to their neighbours, but the sources used here give no location for them. Choose one to see where it most likely stood. The percentage is the chance for its best 10 km square.</p>
+    <div id="stations"></div>
+    <div class="ramp" id="ramp-lost"></div>
+    <div class="ends small"><span>1% chance</span><span>45% chance</span></div>
+    <p class="small" style="margin-top:12px">In a test on 209 stops whose place is known, this method cut the area to search by about 42% compared with a straight line between the neighbours. Scholars may have proposed sites these sources do not record.</p>
+  </section>
+
+  <details>
+    <summary>How far can I trust this?</summary>
+    <p>Treat it as a hint. In regions it had never seen, the model ranked a real city above a random piece of land 71% of the time (50% would be a guess). Against other known ancient places it managed 64%.</p>
+    <p>Rivers and coastlines are today's. Several ancient harbours now lie inland.</p>
+  </details>
+  <details>
+    <summary>Why only 10 km squares?</summary>
+    <p>Illegal digging destroys ancient sites in Greece and Turkey. Predictions are shown, and stored in this page's data, only as 10 km squares.</p>
+  </details>
+  <p class="small">Code and method: <a href="https://github.com/Rucler0/ancient-city-prediction">GitHub</a>. Data: <a href="https://pleiades.stoa.org">Pleiades</a> (CC BY 3.0), <a href="https://github.com/winchesterrtt-sudo/Roman_Itineraries">Roman Itineraries</a> (CC BY-SA 4.0; the lost-station results adapt it and carry the same licence), Copernicus DEM (© DLR e.V. 2010-2014, © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA), HydroRIVERS (CC BY 4.0), Natural Earth.</p>
+</main>
+<div id="map" role="region" aria-label="Map"></div>
+
+<script src="vendor/leaflet.js"></script>
+<script>
+(async () => {
+  const $ = id => document.getElementById(id);
+  const BLUES = ['#d4e4f4', '#b3d0ea', '#84b7dc', '#539dcc', '#2b7bba', '#0b559f', '#08306b'];
+  const ORANGES = ['#fde3cf', '#fbc49b', '#f79d5f', '#ea7430', '#c9501a', '#96350c'];
+  const pick = (ramp, t) => ramp[Math.max(0, Math.min(ramp.length - 1, Math.floor(t * ramp.length)))];
+  $('ramp-land').style.background = `linear-gradient(90deg, ${BLUES})`;
+  $('ramp-lost').style.background = `linear-gradient(90deg, ${ORANGES})`;
+
+  const map = L.map('map', { preferCanvas: true, minZoom: 5, maxZoom: 11, zoomSnap: .5, zoomControl: false });
+  L.control.zoom({ position: 'topright' }).addTo(map);
+  L.control.scale({ imperial: false }).addTo(map);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 11, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+  const home = L.latLngBounds([34.8, 19.6], [42.1, 31]);
+  map.fitBounds(home);
+
+  let data;
+  try {
+    const answer = await fetch('data.json');
+    if (!answer.ok) throw new Error(answer.status);
+    data = await answer.json();
+  } catch (error) {
+    const note = document.createElement('p');
+    note.setAttribute('role', 'alert');
+    note.textContent = 'The map data did not load. Check your connection and reload the page.';
+    $('panel').prepend(note);
+    return;
+  }
+
+  // Build popups from text nodes: names come from outside data.
+  const popup = (title, lines, link) => {
+    const box = document.createElement('div');
+    const head = document.createElement('b');
+    head.textContent = title;
+    box.append(head);
+    for (const line of lines) { const d = document.createElement('div'); d.textContent = line; box.append(d); }
+    if (link) { const a = document.createElement('a'); a.href = link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Open in Pleiades'; box.append(a); }
+    return box;
+  };
+
+  // Separate panes keep dots above squares, whatever is switched on last.
+  [['land', 410], ['cand', 420], ['dots', 430]].forEach(([name, z]) => { map.createPane(name).style.zIndex = z; });
+  const canvas = Object.fromEntries(['land', 'cand', 'dots'].map(p => [p, L.canvas({ pane: p, tolerance: 4 })]));
+
+  const land = L.layerGroup(), cand = L.layerGroup(), cities = L.layerGroup(), small = L.layerGroup(), lost = L.layerGroup();
+  const describe = q => popup(q.c ? 'Top land, nothing known nearby' : 'Land suitability',
+    [`Average score of this 10 km square: ${q.s} out of 100`]);
+  for (const q of data.squares) {
+    L.polygon(q.p, { renderer: canvas.land, pane: 'land', stroke: false, fillColor: pick(BLUES, q.s / 100), fillOpacity: .68 })
+      .addTo(land);
+    if (q.c) L.polygon(q.p, { renderer: canvas.cand, pane: 'cand', color: '#c9501a', weight: 2.5, fill: false }).addTo(cand);
+  }
+  for (const [lat, lon, name, id, major] of data.sites) {
+    L.circleMarker([lat, lon], { renderer: canvas.dots, pane: 'dots', radius: major ? 4.5 : 3, weight: 1, color: '#fff',
+      fillColor: major ? '#22262b' : '#8a939c', fillOpacity: 1 })
+      .bindPopup(() => popup(name, [major ? 'Known major city' : 'Known settlement'], `https://pleiades.stoa.org/places/${id}`))
+      .addTo(major ? cities : small);
+  }
+
+  // Canvas panes stack over each other and swallow clicks meant for the ones
+  // below, so the panes ignore the mouse and the map finds what was clicked.
+  ['land', 'cand', 'dots'].forEach(p => { map.getPane(p).style.pointerEvents = 'none'; });
+  const inside = (pt, ring) => {
+    let hit = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [ay, ax] = ring[i], [by, bx] = ring[j];
+      if ((ay > pt.lat) !== (by > pt.lat) && pt.lng < (bx - ax) * (pt.lat - ay) / (by - ay) + ax) hit = !hit;
+    }
+    return hit;
+  };
+  const nearestDot = point => {
+    let best = null, reach = 13;
+    for (const group of [small, cities]) if (map.hasLayer(group)) group.eachLayer(m => {
+      const d = map.latLngToContainerPoint(m.getLatLng()).distanceTo(point);
+      if (d <= reach) { reach = d; best = m; }
+    });
+    return best;
+  };
+  map.on('click', e => {
+    const dot = nearestDot(e.containerPoint);
+    if (dot) { dot.openPopup(); return; }
+    if (view !== 'land') return;
+    const q = data.squares.find(s => inside(e.latlng, s.p));
+    if (q) L.popup().setLatLng(e.latlng).setContent(describe(q)).openOn(map);
+  });
+  // Small dots when zoomed out, so they do not hide the squares.
+  const resize = () => {
+    const near = Math.max(0, Math.min(1, (map.getZoom() - 5) / 4));
+    cities.eachLayer(m => m.setRadius(1.9 + 3.6 * near));
+    small.eachLayer(m => m.setRadius(1.3 + 2.9 * near));
+  };
+  map.on('zoomend', resize);
+  resize();
+  map.on('mousemove', e => { map.getContainer().style.cursor = nearestDot(e.containerPoint) ? 'pointer' : ''; });
+
+  const count = n => n.toLocaleString('en-GB');
+  $('n-cities').textContent = `Known major cities (${count(cities.getLayers().length)})`;
+  $('n-small').textContent = `Other known settlements (${count(small.getLayers().length)})`;
+  $('n-cand').textContent = `Top land, nothing known nearby (${cand.getLayers().length})`;
+
+  // Lost stations ------------------------------------------------------
+  const percent = p => `${Math.round(p * 100)}%`;
+  const buttons = data.stations.map(station => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'station';
+    const best = Math.max(...station.squares.map(q => q.prob));
+    const title = document.createElement('b');
+    title.append(station.name, Object.assign(document.createElement('i'), { textContent: percent(best), style: 'font-style:normal', title: 'Chance of the best square' }));
+    const near = document.createElement('span');
+    near.textContent = station.neighbours.map(n => n[2].replace(/ mi$/, ' miles')).join(', ');
+    const book = document.createElement('span');
+    book.textContent = station.book;
+    button.append(title, near, book);
+    button.addEventListener('click', () => showStation(station, button));
+    $('stations').append(button);
+    return button;
+  });
+
+  function showStation(station, button) {
+    buttons.forEach(b => b.setAttribute('aria-pressed', b === button));
+    lost.clearLayers();
+    for (const q of station.squares) {
+      L.polygon(q.p, { renderer: canvas.land, pane: 'land', weight: 1, color: '#fff',
+        fillColor: pick(ORANGES, q.prob / .45), fillOpacity: .75 }).addTo(lost);
+      // Label sits in the north-west corner, clear of the neighbours' names.
+      if (q.prob >= .1) L.tooltip({ permanent: true, direction: 'right', offset: [-4, 12], className: 'prob-label' })
+        .setLatLng(q.p[3]).setContent(percent(q.prob)).addTo(lost);
+    }
+    // Put the southern neighbour's name below its dot so the two never collide.
+    const south = Math.min(...station.neighbours.map(n => n[0]));
+    for (const [lat, lon, name] of station.neighbours) {
+      const below = lat === south;
+      L.circleMarker([lat, lon], { renderer: canvas.dots, pane: 'dots', radius: 6, weight: 2, color: '#fff', fillColor: '#22262b', fillOpacity: 1 })
+        .bindTooltip(name.replace(/ mi$/, ' miles'), { permanent: true, direction: below ? 'bottom' : 'top', offset: [0, below ? 8 : -8], className: 'name-label' })
+        .addTo(lost);
+    }
+    const points = station.squares.flatMap(q => q.p).concat(station.neighbours.map(n => [n[0], n[1]]));
+    map.fitBounds(L.latLngBounds(points), { padding: [30, 30], maxZoom: 10 });
+  }
+
+  // Views and switches -------------------------------------------------
+  let view = 'land';
+  const set = (layer, on) => on ? layer.addTo(map) : layer.remove();
+  function refresh() {
+    const isLand = view === 'land';
+    set(land, isLand);
+    set(cand, isLand && $('t-cand').checked);
+    set(cities, isLand && $('t-cities').checked);
+    set(small, isLand && $('t-small').checked);
+    set(lost, !isLand);
+    $('land').hidden = !isLand; $('lost').hidden = isLand;
+    $('view-land').setAttribute('aria-pressed', isLand);
+    $('view-lost').setAttribute('aria-pressed', !isLand);
+  }
+  ['t-cities', 't-small', 't-cand'].forEach(id => $(id).addEventListener('change', refresh));
+  $('view-land').addEventListener('click', () => { view = 'land'; map.closePopup(); refresh(); map.fitBounds(home); });
+  $('view-lost').addEventListener('click', () => { view = 'lost'; map.closePopup(); refresh(); showStation(data.stations[0], buttons[0]); });
+  refresh();
+})();
+</script>
+</body>
+</html>

@@ -1,8 +1,10 @@
 # Where are the lost cities? Predicting ancient settlement locations in the Aegean
 
-**Work in progress.** This project models *where Greek and Roman people chose to
+This project models *where Greek and Roman people chose to
 build their towns* and uses that model to point at places where undiscovered or
 unlocated ancient settlements are likely to be.
+
+**[Open the interactive map](https://rucler0.github.io/ancient-city-prediction/)**
 
 ![Greek and Roman settlements in the study area](reports/figures/01_settlements_map.png)
 
@@ -27,7 +29,7 @@ second, larger target for comparison.
 4. **Model**: presence-background modelling with spatial block cross-validation (done, `src/model.py`),
    corrected for survey bias (done, `src/bias.py`).
 5. **Lost places**: rank candidate areas for road stations that ancient itineraries name but nobody has located (done, `src/lost_places.py`).
-6. **Map**: an interactive map of the results.
+6. **Map**: an [interactive map](https://rucler0.github.io/ancient-city-prediction/) of the results (done, `src/web_map.py` and `docs/`).
 
 ## Known traps (and how the project handles them)
 
@@ -271,7 +273,8 @@ How to read this list:
 Illegal digging is a real threat to archaeological heritage in Greece and
 Turkey. Published prediction maps are therefore deliberately coarse
 (several km), and no exact coordinates of predicted, unexcavated sites are
-released.
+released. The data file behind the interactive map follows the same rule, and a
+test checks it (`tests/test_web_map.py`).
 
 ## Data
 
@@ -296,6 +299,8 @@ python src/road_bias.py
 python src/bias.py            # about 2 min
 python src/lost_places.py     # about 1 min
 python src/figures.py
+python src/web_map.py         # data for the interactive map
+python -m http.server --directory docs   # then open http://localhost:8000
 pytest
 ```
 
