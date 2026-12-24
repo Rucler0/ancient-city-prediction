@@ -6,6 +6,8 @@ Sources (all open, see the README for full credits):
 * Copernicus DEM GLO-90 elevation tiles (free, attribution required)
 * HydroRIVERS v1.0 river network, Europe and Middle East region (CC BY 4.0)
 * Itiner-e static version 2024, roads of the Roman Empire (CC BY 4.0)
+* Roman Itineraries, stops and miles of the ancient road books (CC BY-SA 4.0),
+  one pinned commit
 
 Usage:
     python src/download_data.py            # download missing files
@@ -27,6 +29,11 @@ PLEIADES_TABLES = ("places", "locations", "names")
 NATURAL_EARTH_URL = "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_0_countries.zip"
 HYDRORIVERS_URL = "https://data.hydrosheds.org/file/HydroRIVERS/HydroRIVERS_v10_eu_shp.zip"
 ITINERE_URL = "https://zenodo.org/api/records/17122148/files/itinere_roads.gpkg/content"
+
+ITINERARIES_URL = (
+    "https://raw.githubusercontent.com/winchesterrtt-sudo/Roman_Itineraries/"
+    "0b6218f16d7c43e1d4b7a86e1bbcbcdbe6b17fed/data/itineraries.json"
+)
 
 # Copernicus GLO-90 is published as 1 x 1 degree tiles named after their
 # south-west corner. Tiles that are all sea do not exist (HTTP 404).
@@ -71,6 +78,7 @@ def all_files() -> dict[str, str]:
     files["ne_10m_admin_0_countries.zip"] = NATURAL_EARTH_URL
     files["HydroRIVERS_v10_eu_shp.zip"] = HYDRORIVERS_URL
     files["itinere_roads.gpkg"] = ITINERE_URL
+    files["itineraries.json"] = ITINERARIES_URL
     files.update(dem_files())
     return files
 

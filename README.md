@@ -26,7 +26,7 @@ second, larger target for comparison.
 3. **Exploration**: where did ancient towns actually sit, and how did that change over time?
 4. **Model**: presence-background modelling with spatial block cross-validation (done, `src/model.py`),
    corrected for survey bias (done, `src/bias.py`).
-5. **Lost places**: rank candidate locations for settlements that ancient texts and road itineraries mention but whose site is unknown.
+5. **Lost places**: rank candidate areas for road stations that ancient itineraries name but nobody has located (done, `src/lost_places.py`).
 6. **Map**: an interactive map of the results.
 
 ## Known traps (and how the project handles them)
@@ -193,7 +193,75 @@ They are the most robust hypotheses: eastern Greece (44 cells),
 south-west Anatolia (43), western Greece (33), the Black Sea coast around
 the Bosporus (32) and the Sea of Marmara (22).
 
-### Limitations
+## Finding lost road stations
+
+The Antonine and Bordeaux Itineraries and the Peutinger Map list road
+stations with the Roman miles between them. Some of these stations have never
+been located, but their neighbours have. That turns "where could a city be?"
+into a sharper question: *a town called Milolito stood 12 miles from Brendice
+and 8 miles from Sale. Where?*
+
+For every 1 km cell the method combines two pieces of evidence (Bayes' rule):
+
+1. **The road book.** The station should lie near the straight line between its neighbours, at the point the miles give. How far real stations stray from that point is learned from 2,448 known stations *outside* the study area.
+2. **The landscape model**, trained on settlements, and always without the 100 km block it is scoring.
+
+Itiner-e roads are left out on purpose. They were drawn through the known
+stations and would leak the answer into the test.
+
+### Test 1: hide a known station, then look for it
+
+![Hidden stations test](reports/figures/09_hidden_stations_test.png)
+
+The score is the **search area**: how many km² must be searched, best cell
+first, before the true place is reached? 209 stations with a known place:
+
+| Method | Half are found within | Search area vs. straight line |
+|---|---|---|
+| Distances only (first attempt) | 500 km² | 2.05x (95% CI 1.55-2.70) |
+| Straight line between neighbours (simple baseline) | 249 km² | 1 |
+| Road book, learned route shape | 257 km² | 0.98x (0.88-1.08) |
+| **Road book + landscape model** | **163 km²** | **0.58x (0.46-0.70)** |
+
+*The ratios are geometric means over stations. Intervals resample 100 km blocks.*
+
+- My first version compared distances only and **lost to a ruler**: it did not know that roads run fairly straight. The route shape was added after seeing that result.
+- The landscape model cuts the search area by about 42% on average, and beats the straight line for 66% of stations. This is the clearest evidence in the project that it carries useful information.
+- The regions are somewhat overconfident: the 90% region holds the true place 84% of the time, the 50% region 44%.
+
+### Test 2: stations the itinerary data could not place
+
+Five stations marked "not placed" in the itinerary data do have a precise
+location under the same name in Pleiades. The method never uses that link, so
+they are a small outside test. The true place is inside the 90% region for 4
+of 5, and the search is shorter than the straight line's for 4 of 5
+(e.g. Syrallo 63 vs. 108 km²). The miss is Attalia.
+
+### The stations that are still lost
+
+![Lost stations](reports/figures/10_lost_stations.png)
+
+| Station | Located neighbours | 50% region | 90% region | Best 10 km square |
+|---|---|---|---|---|
+| Ad Unimpara | Sale 7.5 mi, Traianopolis 8 mi | 14 km² | 115 km² | 45% |
+| Milolito | Sale 8 mi, Brendice 12 mi | 49 km² | 270 km² | 43% |
+| Melena | Olympia 12 mi, Megalopolis 22 mi | 138 km² | 901 km² | 37% |
+| Sabatium | Dium 12 mi, Olympias 25 mi | 50 km² | 846 km² | 34% |
+| Stenas | Olympias 10 mi, Dium 27 mi | 158 km² | 846 km² | 25% |
+| Timpiro | Traianopolis 9 mi, Brendice 28 mi | 89 km² | 551 km² | 22% |
+
+Seven more (Thapedon, Hatera, Anamo, Bada, Cranico, Ad vicum, Socratu) are not
+mapped. The miles in the text do not match the real distance between their
+neighbours, so a number is probably miscopied or a stop is missing. In the
+hidden-station test such cases needed about three times the search area.
+
+How to read this list:
+
+- "Lost" means *not placed in the itinerary data and no located place of the same name in Pleiades*. Scholars may have proposed sites that neither source records; a literature check is needed before calling any of them unknown.
+- Ad Unimpara and Timpiro sit in almost the same position on the same road and may be one place. Milolito joins three spellings (Milolito, Micolito, Melalico); that grouping is my own reading.
+- The hidden stations are ones that *could* be found, and some were identified partly because the miles fit. Lost stations are probably harder: buried by river mud, built over, or miscopied. Real performance is likely worse than in Test 1.
+
+## Limitations
 
 - 302 cities is a small sample. The held-out AUC varies from 0.67 to 0.87 between folds, depending on which regions are held out.
 - Present-day coastline and rivers; no soils, springs or climate yet.
@@ -212,6 +280,7 @@ released.
 - [Copernicus DEM GLO-90](https://spacedata.copernicus.eu/collections/copernicus-digital-elevation-model): produced using Copernicus WorldDEM-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.
 - [HydroRIVERS v1.0](https://www.hydrosheds.org/products/hydrorivers), Lehner & Grill (2013), CC BY 4.0.
 - [Itiner-e](https://itiner-e.org) static version 2024, de Soto, Pažout, Brughmans et al. (2025), [doi:10.5281/zenodo.17122148](https://doi.org/10.5281/zenodo.17122148), CC BY 4.0.
+- [Roman Itineraries](https://github.com/winchesterrtt-sudo/Roman_Itineraries), Mark Vickery (2026), CC BY-SA 4.0, commit `0b6218f`. Its Peutinger Map data comes from [OmnesViae](https://omnesviae.org), René Voorburg, MIT. I selected, merged and rescored the stops; figures 09 and 10 and the station table are adapted from it and shared under CC BY-SA 4.0.
 
 ## Run it
 
@@ -225,6 +294,7 @@ python src/landscape.py       # about 30 s
 python src/model.py           # about 1 min
 python src/road_bias.py
 python src/bias.py            # about 2 min
+python src/lost_places.py     # about 1 min
 python src/figures.py
 pytest
 ```

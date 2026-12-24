@@ -5,6 +5,8 @@ Run ``python src/figures.py`` after ``sites.py`` and ``landscape.py``.
 
 from __future__ import annotations
 
+import json
+
 import geopandas as gpd
 import matplotlib
 
@@ -13,6 +15,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
+from matplotlib.patheffects import withStroke  # noqa: E402
 
 from sites import PROCESSED_DIR, ROOT  # noqa: E402
 
@@ -301,6 +304,77 @@ def bias_results(folds: pd.DataFrame) -> None:
     plt.close(fig)
 
 
+def lost_places_test(test: pd.DataFrame) -> None:
+    """Share of hidden stations reached after searching a given area."""
+    methods = {
+        "route + settlement model": (SETTLEMENT, "Road book + landscape model"),
+        "straight line": (CITY, "Straight line between neighbours"),
+    }
+    fig, ax = plt.subplots(figsize=(9, 5))
+    grid_km2 = np.logspace(0, 4, 200)
+    for method, (color, label) in methods.items():
+        area = test.loc[test["method"] == method, "search_km2"].to_numpy()
+        share = [(area <= g).mean() * 100 for g in grid_km2]
+        ax.plot(grid_km2, share, color=color, linewidth=2,
+                label=f"{label} (half found within {np.median(area):.0f} km\u00b2)")
+    ax.axhline(50, color=MUTED, linewidth=0.8, linestyle="--")
+    ax.set_xscale("log")
+    ax.set_xlim(1, 10_000)
+    ax.set_ylim(0, 100)
+    ax.set_xticks([1, 10, 100, 1_000, 10_000])
+    ax.set_xticklabels(["1", "10", "100", "1,000", "10,000"])
+    _clean_axes(ax)
+    ax.grid(axis="y", color="#e6e6e6", linewidth=0.8)
+    ax.set_xlabel("Area searched, best place first (km\u00b2, log scale)", fontsize=9.5, color=MUTED)
+    ax.set_ylabel("Hidden stations found (%)", fontsize=9.5, color=MUTED)
+    ax.legend(frameon=False, fontsize=9.5, loc="upper left")
+    n = test["place"].nunique()
+    ax.set_title(f"Finding {n} known road stations after hiding them", loc="left",
+                 fontsize=11.5, color=TEXT)
+    fig.tight_layout()
+    fig.savefig(FIG_DIR / "09_hidden_stations_test.png", dpi=140)
+    plt.close(fig)
+
+
+def lost_places_maps(lost: pd.DataFrame, squares: pd.DataFrame, area: gpd.GeoDataFrame) -> None:
+    """10 km probability squares for lost stations whose miles make sense."""
+    shown = lost[lost["miles_ok"]].head(6)
+    fig, axes = plt.subplots(2, 3, figsize=(12.5, 8.6))
+    half = 34_000
+    for ax, row in zip(axes.ravel(), shown.itertuples()):
+        anchors = json.loads(row.anchors)
+        names = [part.strip() for part in row.neighbours.split(";")]
+        cx, cy = np.mean([a[0] for a in anchors]), np.mean([a[1] for a in anchors])
+        area.plot(ax=ax, color=LAND, edgecolor=BORDER, linewidth=0.5)
+        sq = squares[(squares["name"] == row.name) & (squares["prob"] >= 0.01)]
+        for s in sq.itertuples():
+            ax.add_patch(plt.Rectangle((s.col * 10_000, s.row * 10_000), 10_000, 10_000,
+                                       color=SEQUENTIAL(min(s.prob / 0.5, 1.0)), linewidth=0))
+            if s.prob >= 0.10:
+                ax.text(s.col * 10_000 + 500, (s.row + 1) * 10_000 - 500, f"{s.prob:.0%}", ha="left",
+                        va="top", fontsize=8.5, color="white" if s.prob > 0.22 else TEXT)
+        for (x, y, _), name in zip(anchors, names):
+            ax.scatter(x, y, s=34, color=CITY, edgecolors="white", linewidths=0.8, zorder=5)
+            ax.annotate(name, (x, y), xytext=(0, 8 if y >= cy else -15), ha="center",
+                        textcoords="offset points", fontsize=8.5, color=TEXT, zorder=6,
+                        path_effects=[withStroke(linewidth=3, foreground="white")])
+        ax.set_xlim(cx - half, cx + half)
+        ax.set_ylim(cy - half, cy + half)
+        ax.set_aspect("equal")
+        _style(ax, row.name)
+    for ax in axes.ravel()[len(shown):]:
+        ax.set_visible(False)
+    fig.suptitle("Where six lost road stations most likely stood", x=0.02, ha="left",
+                 fontsize=13, color=TEXT)
+    fig.text(0.02, 0.01, "Each square is 10 km wide and shows its share of the probability. Orange: "
+             "located neighbours, with the miles given in the ancient text.\nSource: Roman Itineraries "
+             "(CC BY-SA 4.0), Pleiades, Copernicus DEM, HydroRIVERS, Natural Earth.",
+             fontsize=8.5, color=MUTED)
+    fig.tight_layout(rect=(0, 0.05, 1, 0.97))
+    fig.savefig(FIG_DIR / "10_lost_stations.png", dpi=140)
+    plt.close(fig)
+
+
 def main() -> None:
     FIG_DIR.mkdir(parents=True, exist_ok=True)
     settlements = gpd.read_parquet(PROCESSED_DIR / "settlements.parquet")
@@ -329,6 +403,11 @@ def main() -> None:
             title="After survey-bias correction: where cities would most likely be "
                   "(per 10 km square)",
         )
+    lost_file = PROCESSED_DIR / "lost_places.csv"
+    if lost_file.exists():
+        lost_places_test(pd.read_csv(PROCESSED_DIR / "lost_places_test.csv"))
+        lost_places_maps(pd.read_csv(lost_file),
+                         pd.read_parquet(PROCESSED_DIR / "lost_places_squares.parquet"), area)
 
 
 if __name__ == "__main__":
